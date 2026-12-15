@@ -17,18 +17,18 @@ const fmtT = ms => new Intl.DateTimeFormat('en-GB', {timeZone: WIB, hour: '2-dig
 const fmtDT = ms => new Intl.DateTimeFormat('en-GB', {timeZone: WIB, day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false}).format(new Date(ms)) + ' WIB';
 const cdText = d => { const r = Math.max(0, Math.ceil((d - Date.now()) / 1000)), p = n => String(n).padStart(2, '0'); return `${p(Math.floor(r / 3600))}:${p(Math.floor(r % 3600 / 60))}:${p(r % 60)}`; };
 
-const HOLD_MS = 3600000;                 // 1-hour hold for Multifunction Court requests
-const CHECKIN_OPEN_BEFORE = 1800000;     // check-in opens 30 minutes before start
-const CHECKIN_DEADLINE_AFTER = 1800000;  // check-in deadline 30 minutes after start
-const REMINDER_BEFORE = 600000;          // reminder 10 minutes before deadline
-const MIN_DURATION = 1800000;            // minimum booking duration: 30 minutes
+const HOLD_MS = 3600000;
+const CHECKIN_OPEN_BEFORE = 1800000;
+const CHECKIN_DEADLINE_AFTER = 1800000;
+const REMINDER_BEFORE = 600000;
+const MIN_DURATION = 1800000;
 
 const DEMO = [
-  {id: 'u1', sid: 'S240001', name: 'Alex Student', email: 'student@binus.ac.id', pw: 'student123', role: 'user', type: 'Student'},
-  {id: 'u2', sid: 'L100021', name: 'Taylor Lecturer', email: 'lecturer@binus.ac.id', pw: 'lecturer123', role: 'user', type: 'Lecturer'},
-  {id: 'u3', sid: 'ST0081', name: 'Jordan Staff', email: 'staff@binus.ac.id', pw: 'staff123', role: 'user', type: 'Staff'},
-  {id: 'a2', sid: 'A0001', name: 'Morgan Admin', email: 'admin@binus.ac.id', pw: 'admin123', role: 'admin', type: 'Administrator'},
-  {id: 'a1', sid: 'A0000', name: 'Administrator', email: 'admin@binus.demo', pw: 'admin123', role: 'admin', type: 'Administrator'}
+  {id: 'u1', sid: 'S240001', name: 'Alex Student', email: 'student@binus.ac.id', pw: 'student123', role: 'user', type: 'Student', phone: '0812-0000-0001', department: 'Computer Science'},
+  {id: 'u2', sid: 'L100021', name: 'Taylor Lecturer', email: 'lecturer@binus.ac.id', pw: 'lecturer123', role: 'user', type: 'Lecturer', phone: '0812-0000-0002', department: 'Faculty of Computing'},
+  {id: 'u3', sid: 'ST0081', name: 'Jordan Staff', email: 'staff@binus.ac.id', pw: 'staff123', role: 'user', type: 'Staff', phone: '0812-0000-0003', department: 'Facility Management'},
+  {id: 'a2', sid: 'A0001', name: 'Morgan Admin', email: 'admin@binus.ac.id', pw: 'admin123', role: 'admin', type: 'Administrator', phone: '0812-0000-0010', department: 'Administration'},
+  {id: 'a1', sid: 'A0000', name: 'Administrator', email: 'admin@binus.demo', pw: 'admin123', role: 'admin', type: 'Administrator', phone: '', department: ''}
 ];
 
 function seed() {
@@ -50,7 +50,12 @@ let db; try { db = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
 db = db || seed();
 db.audit = db.audit || []; db.notes = db.notes || []; db.bookings = db.bookings || []; db.facilities = db.facilities || []; db.users = db.users || [];
 DEMO.forEach(d => { if (!db.users.some(u => u.email === d.email)) db.users.push({...d}); });
-db.users.forEach(u => { u.sid = u.sid || (u.role === 'admin' ? 'A' : 'U') + u.id.toUpperCase().slice(0, 5); u.type = u.type || (u.role === 'admin' ? 'Administrator' : 'Student'); });
+db.users.forEach(u => {
+  u.phone = u.phone || '';
+  u.department = u.department || '';
+  u.sid = u.sid || (u.role === 'admin' ? 'A' : 'U') + u.id.toUpperCase().slice(0, 5);
+  u.type = u.type || (u.role === 'admin' ? 'Administrator' : 'Student');
+});
 if (!db.v3) {
   db.v3 = 1; db.hold = 0;
   db.facilities.forEach(f => { if (f.id === 'f5') { Object.assign(f, {name: 'Multifunction Court', icon: '🎭', hall: true, desc: 'Space for non-sports campus activities: dance, music, rehearsals and organization events. Needs admin approval.'}); } });
@@ -77,9 +82,14 @@ const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catc
 save();
 
 let me = null;
-const S = {tab: 'sports', auth: 'login', fdate: today(), edit: null, pick: null,
+const S = {
+  tab: 'sports', auth: 'login', fdate: today(), edit: null, pick: null,
   af: {date: '', fid: '', cat: '', st: ''},
-  rep: {per: 'month', val: today().slice(0, 7), fid: '', cat: '', st: ''}};
+  rep: {per: 'month', val: today().slice(0, 7), fid: '', cat: '', st: ''},
+  cal: {view: 'day', date: today(), fid: ''},
+  ntFilter: 'all',
+  pendingBooking: null
+};
 
 const fname = id => (db.facilities.find(f => f.id === id) || {}).name || '(removed)';
 const uname = id => (db.users.find(u => u.id === id) || {}).name || '?';
@@ -91,7 +101,6 @@ function openDlg(html) { const d = $('#dlg'); d.innerHTML = html; if (!d.open) d
 
 function reload() { try { const x = JSON.parse(localStorage.getItem(KEY)); if (x && x.bookings) db = x; } catch (e) {} }
 
-/* Processes 1-hour holds, check-in window notifications, reminders and automatic No-show. */
 function process() {
   reload();
   let ch = false;
@@ -143,29 +152,86 @@ function validate(fid, date, s, e, n, ignore) {
   return '';
 }
 
+/* v5: pre-submission confirmation. Validation happens, then a modal is shown.
+   The actual insert only happens in confirmBooking() after the user clicks Confirm. */
 function book(ev) {
-  ev.preventDefault(); process(); const NOW = Date.now();
+  ev.preventDefault(); process();
   const f = Object.fromEntries(new FormData(ev.target));
-  const other = !!(db.facilities.find(x => x.id === f.fid) || {}).hall;
   const fid = f.fid, n = +f.n;
+  const other = !!(db.facilities.find(x => x.id === fid) || {}).hall;
   const err = validate(fid, f.date, f.start, f.end, n);
   if (err) { $('#err').textContent = err; return; }
+  if (other) {
+    if (!f.title || !f.title.trim()) { $('#err').textContent = 'Activity name is required.'; return; }
+    if (!f.desc || !f.desc.trim()) { $('#err').textContent = 'Activity description is required.'; return; }
+    if (!f.purpose || !f.purpose.trim()) { $('#err').textContent = 'Booking purpose is required.'; return; }
+  }
+  $('#err').textContent = '';
+  S.pendingBooking = {fid, date: f.date, start: f.start, end: f.end, n,
+    title: f.title || '', desc: f.desc || '', purpose: f.purpose || '', other};
+  showBookingConfirm(other);
+}
+
+function showBookingConfirm(other) {
+  const p = S.pendingBooking; if (!p) return;
+  const fac = db.facilities.find(x => x.id === p.fid); if (!fac) return;
+  const start = ts(p.date, p.start), openAt = start - CHECKIN_OPEN_BEFORE, deadline = start + CHECKIN_DEADLINE_AFTER;
+  const checkinRows = other ? '' : `<div>Check-in opens <b>${fmtT(openAt)} WIB</b></div><div>Check-in deadline <b>${fmtT(deadline)} WIB</b></div>`;
+  openDlg(`<h3>Review &amp; Confirm Booking</h3>
+    <div class="confirmation-details">
+      <div>Facility <b>${esc(fac.name)}</b></div>
+      <div>Category <b>${other ? 'Other Activities' : 'Sports'}</b></div>
+      <div>Activity <b>${esc(other ? p.title : fac.name)}</b></div>
+      <div>Date <b>${p.date}</b></div>
+      <div>Time <b>${p.start}–${p.end}</b></div>
+      <div>Participants <b>${p.n}</b></div>
+      <div>Status on Submit <b>${other ? 'Pending Approval' : 'Approved'}</b></div>
+      ${checkinRows}
+    </div>
+    <button class="p" onclick="confirmBooking()">${other ? 'Submit Request' : 'Confirm Booking'}</button>
+    <button type="button" class="s" onclick="$('#dlg').close(); S.pendingBooking=null;">Cancel</button>`);
+}
+
+function confirmBooking() {
+  const p = S.pendingBooking; S.pendingBooking = null;
+  if (!p) return;
+  $('#dlg').close();
+  process(); const NOW = Date.now();
+  const err = validate(p.fid, p.date, p.start, p.end, p.n);
+  if (err) { toast(err); return; }
   const b = {
-    id: uid(), uid: me.id, fid, cat: other ? 'Other Activities' : 'Sports',
-    title: other ? f.title : fname(fid), desc: f.desc || '', purpose: f.purpose || '',
-    n, date: f.date, start: f.start, end: f.end, created: NOW, reason: '',
-    status: other ? PEND : 'Approved', hold: other ? NOW + HOLD_MS : null,
+    id: uid(), uid: me.id, fid: p.fid, cat: p.other ? 'Other Activities' : 'Sports',
+    title: p.other ? p.title : fname(p.fid), desc: p.desc || '', purpose: p.purpose || '',
+    n: p.n, date: p.date, start: p.start, end: p.end, created: NOW, reason: '',
+    status: p.other ? PEND : 'Approved', hold: p.other ? NOW + HOLD_MS : null,
     checkedInAt: null, checkinMethod: null, verifiedBy: null, verifiedAt: null,
     noShowAt: null, releasedFrom: null, releasedTo: null,
     notifiedOpen: false, notifiedReminder: false, notifiedNoShow: false, auto: false
   };
   db.bookings.push(b);
-  notify(me.id, other
+  notify(me.id, p.other
     ? `Request "${b.title}" submitted. Status: Pending Approval. The slot is held for you. An administrator has 1 hour to decide; with no decision it is approved automatically.`
-    : `Booking approved automatically: ${fname(fid)} on ${b.date}, ${b.start}–${b.end}.`);
+    : `Booking approved automatically: ${fname(p.fid)} on ${b.date}, ${b.start}–${b.end}.`);
   save();
-  toast(other ? 'Request submitted. The slot is held for 1 hour. If the admin does not decide, it is approved automatically.' : 'Booking approved automatically.');
-  location.hash = '#/my';
+  toast(p.other ? 'Request submitted. The slot is held for 1 hour.' : 'Booking approved automatically.');
+  showBookingSuccess(b, p.other);
+}
+
+function showBookingSuccess(b, other) {
+  const start = ts(b.date, b.start), openAt = start - CHECKIN_OPEN_BEFORE, deadline = start + CHECKIN_DEADLINE_AFTER;
+  const extra = other
+    ? `<div>Hold expires <b>${b.hold ? fmtDT(b.hold) : '—'}</b></div>`
+    : `<div>Check-in opens <b>${fmtT(openAt)} WIB</b></div><div>Check-in deadline <b>${fmtT(deadline)} WIB</b></div>`;
+  openDlg(`<h3>${other ? 'Request Submitted' : 'Booking Confirmed'}</h3>
+    <div class="confirmation-details">
+      <div>Booking ID <b>${bid(b)}</b></div>
+      <div>Facility <b>${esc(fname(b.fid))}</b></div>
+      <div>Date <b>${b.date}</b></div>
+      <div>Time <b>${b.start}–${b.end}</b></div>
+      <div>Status <b>${b.status}</b></div>
+      ${extra}
+    </div>
+    <button class="secondary-btn" onclick="$('#dlg').close(); location.hash='#/my';">Close</button>`);
 }
 
 function cancel(id) {
@@ -278,7 +344,7 @@ function authSubmit(ev) {
   } else {
     if (f.pw.length < 6) return err.textContent = 'Password must be at least 6 characters.';
     if (db.users.some(x => x.email === em)) return err.textContent = 'This email is already registered.';
-    const u = {id: uid(), sid: 'U' + Date.now().toString().slice(-6), name: f.name.trim(), email: em, pw: f.pw, role: 'user', type: f.type};
+    const u = {id: uid(), sid: 'U' + Date.now().toString().slice(-6), name: f.name.trim(), email: em, pw: f.pw, role: 'user', type: f.type, phone: '', department: ''};
     db.users.push(u); save(); sessionStorage.setItem('u', u.id); location.hash = '#/d'; render(); toast('Account created. Welcome!');
   }
 }
@@ -390,7 +456,7 @@ function bookView() {
 ${o ? `<label>Activity name</label><input name="title" required><label>Activity description</label><textarea name="desc" rows="3" required placeholder="Describe the intended activity"></textarea><label>Booking purpose</label><input name="purpose" required>` : `<label>Notes (optional)</label><textarea name="desc" rows="2"></textarea>`}
 <div class="row"><div><label>Number of participants</label><input name="n" type="number" min="1" required></div><div><label>Booking date</label><input name="date" type="date" min="${today()}" required></div><div><label>Start time</label><input name="start" type="time" required></div><div><label>End time</label><input name="end" type="time" required></div></div>
 <p class="m">Capacity ${f.cap} · Open ${f.open}–${f.close} · Minimum duration 30 minutes</p><div id="hint" class="info-strip"></div><p id="err" class="err"></p>
-<button class="p">${o ? 'Submit request' : 'Book now'}</button></form></div>`;
+<button class="p">${o ? 'Review & Submit Request' : 'Review & Book Now'}</button></form></div>`;
 }
 
 function listView(hist) {
@@ -400,10 +466,173 @@ ${tbl(['ID', 'Date and time', 'Facility', 'Activity', 'Category', 'Status', 'Che
 <td><button class="s" onclick="detail('${b.id}')">Details</button>${active(b) && ts(b.date, b.start) > Date.now() ? `<button class="d" onclick="cancel('${b.id}')">Cancel</button>` : ''}</td></tr>`))}`;
 }
 
+/* v5: Notifications with explicit Mark Read / Mark All / All-Unread filter.
+   Notifications are NO LONGER auto-marked as read when viewing the page. */
 function ntView() {
-  const l = db.notes.filter(n => n.uid === me.id).sort((a, b) => b.at - a.at);
-  const h = `<h1>Notifications</h1>${l.length ? l.map(n => `<div class="note ${n.read ? '' : 'new'}">${esc(n.msg)}<br><span class="m">${fmtDT(n.at)}</span></div>`).join('') : '<div class="card empty">No notifications yet.</div>'}`;
-  l.forEach(n => n.read = true); save(); return h;
+  const filter = S.ntFilter || 'all';
+  const all = db.notes.filter(n => n.uid === me.id).sort((a, b) => b.at - a.at);
+  const unread = all.filter(n => !n.read).length;
+  const l = filter === 'unread' ? all.filter(n => !n.read) : all;
+  return `<h1>Notifications</h1>
+    <div class="filters" style="grid-template-columns:1fr">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button class="small-btn" style="${filter === 'all' ? 'background:var(--purple);color:#fff;' : ''}" onclick="S.ntFilter='all';render()">All</button>
+        <button class="small-btn" style="${filter === 'unread' ? 'background:var(--purple);color:#fff;' : ''}" onclick="S.ntFilter='unread';render()">Unread${unread ? ' (' + unread + ')' : ''}</button>
+        <button class="small-btn" onclick="markAllRead()" ${unread ? '' : 'disabled'}>Mark All as Read</button>
+      </div>
+    </div>
+    ${l.length ? l.map(n => `<div class="note ${n.read ? '' : 'new'}">
+      ${esc(n.msg)}
+      <br><span class="m">${fmtDT(n.at)}</span>
+      ${!n.read ? ` <button class="small-btn" onclick="markRead('${n.id}')">Mark Read</button>` : ''}
+    </div>`).join('') : '<div class="card empty">No notifications yet.</div>'}`;
+}
+function markRead(id) {
+  const n = db.notes.find(x => x.id === id);
+  if (n) { n.read = true; save(); render(); }
+}
+function markAllRead() {
+  db.notes.filter(n => n.uid === me.id && !n.read).forEach(n => n.read = true);
+  save(); render(); toast('All notifications marked as read.');
+}
+
+/* v5: Booking Calendar page for users */
+function calPageView() {
+  const c = S.cal;
+  const fOpts = [['', 'All facilities']].concat(db.facilities.map(f => [f.id, f.name]));
+  let html = `<h1>Booking Calendar</h1>
+    <p class="muted">View the shared court schedule. Only Pending Approval, Approved and Checked-in bookings occupy the court.</p>
+    <div class="filters">
+      <div><label>View</label>${sel('', [['day', 'Daily'], ['week', 'Weekly'], ['month', 'Monthly']], c.view, "S.cal.view=this.value;render()")}</div>
+      <div><label>Date</label><input type="date" value="${c.date}" onchange="S.cal.date=this.value||today();render()"></div>
+      <div><label>Facility</label>${sel('', fOpts, c.fid, "S.cal.fid=this.value;render()")}</div>
+    </div>`;
+  if (c.view === 'day') html += calDayView(c.date, c.fid);
+  else if (c.view === 'week') html += calWeekView(c.date, c.fid);
+  else html += calMonthView(c.date, c.fid);
+  return html;
+}
+function calDayView(date, fid) {
+  const all = db.bookings.filter(b => b.date === date && (!fid || b.fid === fid))
+    .sort((a, b) => a.start < b.start ? -1 : 1);
+  const open = '07:00', close = '21:00';
+  const now = Date.now();
+  const act = all.filter(occupies);
+  const free = [];
+  let cur = ts(date, open);
+  const endAll = ts(date, close);
+  if (date === today() && cur < now) cur = now;
+  act.forEach(b => {
+    const bs = ts(b.date, b.start), be = ts(b.date, b.end);
+    if (bs > cur && bs - cur >= MIN_DURATION) free.push(`${fmtT(cur)}–${fmtT(bs)}`);
+    if (be > cur) cur = be;
+  });
+  if (cur < endAll && endAll - cur >= MIN_DURATION) free.push(`${fmtT(cur)}–${fmtT(endAll)}`);
+  return `<div class="card">
+    <h2 style="margin-top:0">${date} · ${open}–${close} WIB</h2>
+    ${all.length ? tbl(['Time', 'Activity', 'Facility', 'User', 'Status'], all.map(b => `<tr>
+      <td>${b.start}–${b.end}</td>
+      <td><b>${esc(b.title)}</b></td>
+      <td>${esc(fname(b.fid))}</td>
+      <td>${esc(uname(b.uid))}</td>
+      <td>${stCell(b)}</td>
+    </tr>`)) : '<div class="empty" style="padding:20px;text-align:center;color:var(--muted)">No bookings on this date.</div>'}
+    <p class="m"><b>Available slots (min 30 min):</b> ${free.join(', ') || 'none'}</p>
+  </div>`;
+}
+function calWeekView(date, fid) {
+  const d = new Date(date + 'T00:00:00');
+  const day = d.getDay();
+  const offset = day === 0 ? -6 : 1 - day;
+  const monday = new Date(d); monday.setDate(d.getDate() + offset);
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    const dd = new Date(monday); dd.setDate(monday.getDate() + i);
+    const iso = new Intl.DateTimeFormat('en-CA', {timeZone: WIB, year: 'numeric', month: '2-digit', day: '2-digit'}).format(dd);
+    days.push(iso);
+  }
+  const rows = days.map(iso => {
+    const all = db.bookings.filter(b => b.date === iso && (!fid || b.fid === fid));
+    const act = all.filter(occupies);
+    return `<tr>
+      <td><b>${iso}</b>${iso === today() ? ' <span class="b Approved">Today</span>' : ''}</td>
+      <td>${act.length} active</td>
+      <td>${all.length ? all.map(b => `<span class="b ${cls(b.status)}">${b.start}–${b.end} ${b.status}</span>`).join(' ') : '<span class="m">Free</span>'}</td>
+    </tr>`;
+  });
+  return `<div class="card">
+    <h2 style="margin-top:0">Week of ${days[0]} – ${days[6]}</h2>
+    ${tbl(['Day', 'Active', 'Bookings'], rows)}
+  </div>`;
+}
+function calMonthView(date, fid) {
+  const [y, m] = date.split('-').map(Number);
+  const first = new Date(y, m - 1, 1);
+  const last = new Date(y, m, 0);
+  const startPad = first.getDay() === 0 ? 6 : first.getDay() - 1;
+  const totalDays = last.getDate();
+  const cells = [];
+  for (let i = 0; i < startPad; i++) cells.push(null);
+  for (let i = 1; i <= totalDays; i++) cells.push(i);
+  const weeks = [];
+  for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
+  const monthName = first.toLocaleDateString('en-GB', {month: 'long', year: 'numeric'});
+  const grid = weeks.map(w => `<tr>${w.map(day => {
+    if (day === null) return '<td></td>';
+    const iso = `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    const all = db.bookings.filter(b => b.date === iso && (!fid || b.fid === fid));
+    const dots = all.map(b => `<span class="b ${cls(b.status)}" style="font-size:9px;padding:2px 5px">${b.start}</span>`).join('');
+    return `<td style="${iso === today() ? 'background:#F0F9FF' : ''}">
+      <div style="font-weight:700;margin-bottom:4px">${day}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:2px">${dots || '<span class="m">—</span>'}</div>
+    </td>`;
+  }).join('')}</tr>`).join('');
+  return `<div class="card">
+    <h2 style="margin-top:0">${monthName}</h2>
+    <div class="tw cal-month"><table style="min-width:500px">
+      <thead><tr><th>Mon</th><th>Tue</th><th>Wed</th><th>Thu</th><th>Fri</th><th>Sat</th><th>Sun</th></tr></thead>
+      <tbody>${grid}</tbody>
+    </table></div>
+  </div>`;
+}
+
+/* v5: My Profile page */
+function profilePageView() {
+  return `<h1>My Profile</h1>
+    <p class="muted">Update your profile information. Student ID and access role cannot be changed here.</p>
+    <div class="card">
+      <form onsubmit="profileSave(event)">
+        <h3>Personal Information</h3>
+        <div class="row">
+          <div><label>Full Name</label><input name="name" required value="${esc(me.name)}"></div>
+          <div><label>Phone Number</label><input name="phone" value="${esc(me.phone || '')}" placeholder="e.g. 0812-0000-0000"></div>
+          <div><label>Department / Major / Unit</label><input name="department" value="${esc(me.department || '')}" placeholder="e.g. Computer Science"></div>
+        </div>
+        <h3 style="margin-top:22px">Protected Information</h3>
+        <div class="row">
+          <div><label>User / Student ID</label><input value="${esc(me.sid)}" disabled></div>
+          <div><label>Email</label><input value="${esc(me.email)}" disabled></div>
+          <div><label>Member Type</label><input value="${esc(me.type)}" disabled></div>
+          <div><label>Access Role</label><input value="${esc(me.role === 'admin' ? 'Administrator' : 'User')}" disabled></div>
+        </div>
+        <button class="p">Save Profile Changes</button>
+      </form>
+    </div>`;
+}
+function profileSave(ev) {
+  ev.preventDefault();
+  if (!me) return;
+  const f = Object.fromEntries(new FormData(ev.target));
+  const name = f.name.trim();
+  if (!name) return toast('Full name is required.');
+  const phone = (f.phone || '').trim();
+  if (phone && !/^[0-9+\-\s()]{6,20}$/.test(phone)) return toast('Enter a valid phone number.');
+  me.name = name;
+  me.phone = phone;
+  me.department = (f.department || '').trim();
+  save();
+  render();
+  toast('Profile updated successfully.');
 }
 
 /* Admin views */
@@ -411,15 +640,22 @@ function adView() {
   const bs = db.bookings, c = s => bs.filter(b => b.status === s).length;
   const now = Date.now();
   const awaiting = bs.filter(b => b.status === 'Approved' && now >= ts(b.date, b.start) - CHECKIN_OPEN_BEFORE).length;
-  return `<div class="welcome-row"><div><p class="eyebrow purple">ADMINISTRATION</p><h1>Admin dashboard</h1><p class="muted">Overview of every facility booking.</p></div><a class="primary-btn" href="#/ab">Review requests</a></div>
-<div class="stats-grid">${stat(bs.length, 'Total bookings', '▤', 'st-blue')}${stat(c(PEND), 'Pending approval', '◷', 'st-orange')}${stat(c('Checked-in'), 'Checked in', '✓', 'st-green')}${stat(c('No-show'), 'No-show', '✕', 'st-red')}</div>
-<div class="section-heading"><h2>Check-in overview</h2><a class="text-btn" href="#/ac">Open check-in monitor →</a></div>
-<div class="stats-grid">${stat(awaiting, 'Awaiting check-in now', '◷', 'st-orange')}${stat(Math.max(0, c('Approved') - awaiting), 'Upcoming check-ins', '◔', 'st-blue')}${stat(c('Checked-in'), 'Successful check-ins', '✓', 'st-green')}${stat(c('No-show'), 'Automatic cancellations', '✕', 'st-red')}</div>
-<div class="section-heading"><h2>Pending Multifunction Court requests</h2><a class="text-btn" href="#/ab">All requests →</a></div>${pendTbl()}
-<div class="panel card" style="margin-top:20px"><h2 style="margin-top:0">Facility usage (approved bookings)</h2>${bars(db.facilities.map(f => [f.name, bs.filter(b => b.fid === f.id && b.status === 'Approved').length]))}</div>
-<div class="section-heading"><h2>Recent booking requests</h2><a class="text-btn" href="#/ab">View all →</a></div>
-${tbl(['Date and time', 'User', 'Facility', 'Activity', 'Status'], bs.slice().sort((a, b) => b.created - a.created).slice(0, 6).map(b => `<tr><td>${slot(b)}</td><td>${esc(uname(b.uid))}</td><td>${esc(fname(b.fid))}</td><td>${esc(b.title)}</td><td>${stCell(b)}</td></tr>`))}
-<div class="section-heading"><h2>Quick access</h2></div><div class="grid">${[['ab', 'Booking requests', 'Approve or reject'], ['ac', 'Check-in monitor', 'Verify arrivals and view No-shows'], ['af', 'Facilities', 'Add, edit, set capacity'], ['ar', 'Reports', 'Filter and export CSV']].map(q => `<a class="card qa" href="#/${q[0]}"><b>${q[1]}</b><span class="muted">${q[2]}</span></a>`).join('')}</div>`;
+  return `<div class="welcome-row">
+    <div><p class="eyebrow purple">ADMINISTRATION</p><h1>Admin dashboard</h1><p class="muted">Overview of every facility booking.</p></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <a class="primary-btn" href="#/ab">All Bookings</a>
+      <a class="secondary-btn" href="#/ac">Check-in Monitor</a>
+    </div>
+  </div>
+  <div class="stats-grid">${stat(bs.length, 'Total bookings', '▤', 'st-blue')}${stat(c(PEND), 'Pending', '◷', 'st-orange')}${stat(c('Approved'), 'Approved', '✓', 'st-blue')}${stat(c('Checked-in'), 'Checked in', '✓', 'st-green')}</div>
+  <div class="stats-grid">${stat(c('Rejected'), 'Rejected', '✕', 'st-red')}${stat(c('No-show'), 'No-show', '✕', 'st-red')}${stat(db.facilities.filter(f => f.available).length, 'Available facilities', '⌂', 'st-green')}</div>
+  <div class="section-heading"><h2>Check-in overview</h2><a class="text-btn" href="#/ac">Open check-in monitor →</a></div>
+  <div class="stats-grid">${stat(awaiting, 'Awaiting check-in now', '◷', 'st-orange')}${stat(Math.max(0, c('Approved') - awaiting), 'Upcoming check-ins', '◔', 'st-blue')}${stat(c('Checked-in'), 'Successful check-ins', '✓', 'st-green')}${stat(c('No-show'), 'Automatic cancellations', '✕', 'st-red')}</div>
+  <div class="section-heading"><h2>Pending Multifunction Court requests</h2><a class="text-btn" href="#/ab">All requests →</a></div>${pendTbl()}
+  <div class="panel card" style="margin-top:20px"><h2 style="margin-top:0">Facility usage (approved bookings)</h2>${bars(db.facilities.map(f => [f.name, bs.filter(b => b.fid === f.id && b.status === 'Approved').length]))}</div>
+  <div class="section-heading"><h2>Recent booking requests</h2><a class="text-btn" href="#/ab">View all →</a></div>
+  ${tbl(['Date and time', 'User', 'Facility', 'Activity', 'Status'], bs.slice().sort((a, b) => b.created - a.created).slice(0, 6).map(b => `<tr><td>${slot(b)}</td><td>${esc(uname(b.uid))}</td><td>${esc(fname(b.fid))}</td><td>${esc(b.title)}</td><td>${stCell(b)}</td></tr>`))}
+  <div class="section-heading"><h2>Quick access</h2></div><div class="grid">${[['ab', 'Booking requests', 'Approve or reject'], ['ac', 'Check-in monitor', 'Verify arrivals and view No-shows'], ['af', 'Facilities', 'Add, edit, set capacity'], ['ar', 'Reports', 'Filter and export CSV']].map(q => `<a class="card qa" href="#/${q[0]}"><b>${q[1]}</b><span class="muted">${q[2]}</span></a>`).join('')}</div>`;
 }
 
 function filt(list, f, dateTest) { return list.filter(b => dateTest(b) && (!f.fid || b.fid === f.fid) && (!f.cat || b.cat === f.cat) && (!f.st || b.status === f.st)); }
@@ -520,7 +756,15 @@ function arView() {
 }
 
 /* Router */
-const UR = {d: ['Dashboard', '▦', dView], book: ['Book a Facility', '＋', bookView], my: ['My Bookings', '▤', () => listView(0)], hist: ['Booking History', '◷', () => listView(1)], nt: ['Notifications', '🔔', ntView]};
+const UR = {
+  d: ['Dashboard', '▦', dView],
+  book: ['Book a Facility', '＋', bookView],
+  cal: ['Booking Calendar', '▦', calPageView],
+  my: ['My Bookings', '▤', () => listView(0)],
+  hist: ['Booking History', '◷', () => listView(1)],
+  nt: ['Notifications', '🔔', ntView],
+  pf: ['My Profile', '👤', profilePageView]
+};
 const AR = {ad: ['Dashboard', '▦', adView], ab: ['Booking Requests', '▤', abView], ac: ['Check-in Monitor', '✓', acView], af: ['Manage Facilities', '⚙', afView], ar: ['Reports', '▥', arView]};
 
 function render() {
