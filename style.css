@@ -252,3 +252,9 @@ nav{padding-top:8px}
 #view .ci-text-blue{color:var(--blue)}
 #view .ci-text-green{color:var(--green)}
 #view .ci-text-red{color:var(--red)}
+
+/* v5 additions: calendar + profile */
+.cal-month td{padding:8px;vertical-align:top;height:90px;font-size:11px}
+.cal-month th{padding:8px;font-size:10px;text-align:left}
+.cal-month td .m{font-size:10px}
+.profile-protected input[disabled],#view input[disabled]{background:#f5f5f8;color:#888;cursor:not-allowed}
