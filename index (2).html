@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BINUS Multifunction Court</title>
+<meta name="description" content="Student prototype for booking the BINUS Multifunction Court: hourly sports slots, activity requests, daily allowance and booking extensions.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="loginScreen" class="login-screen">
+  <section class="login-brand">
+    <div class="brand-mark">B</div>
+    <div class="brand-name">BINUS <span>MULTIFUNCTION COURT</span></div>
+    <p class="eyebrow">SPORTS &amp; ACTIVITY FACILITY BOOKING</p>
+    <h1>Make time<br><span>for your game.</span></h1>
+    <p class="brand-copy">Book a sports court or the Multifunction Court, request space for campus activities, and track every reservation in one place.</p>
+    <div class="login-decoration"><div class="court-line court-one"></div><div class="court-line court-two"></div><div class="court-circle"></div></div>
+    <p class="login-footnote">A student project prototype · Not an official BINUS service</p>
+  </section>
+  <section class="login-panel" id="authPanel"></section>
+</main>
+
+<div id="app" class="app hidden">
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-brand"><div class="brand-mark small">B</div><div><b>BINUS <span>Multifunction Court</span></b><small>FACILITY BOOKING</small></div></div>
+    <nav id="nav" aria-label="Main navigation"></nav>
+    <div class="sidebar-bottom">
+      <div class="help-card"><div class="help-icon">?</div><b>Need help?</b><small>Contact your facility administrator.</small></div>
+      <button class="nav-link logout" onclick="logout()"><span>↪</span> Sign out</button>
+    </div>
+  </aside>
+  <div class="main-area">
+    <header class="topbar">
+      <button class="mobile-menu" aria-label="Toggle menu" onclick="document.getElementById('sidebar').classList.toggle('open')">☰</button>
+      <div class="breadcrumb">BINUS Multifunction Court <span>/</span> <b id="crumb"></b></div>
+      <div class="topbar-right">
+        <span class="campus-tag">STUDENT PROTOTYPE</span>
+        <div class="pwrap">
+          <button class="avatar top-avatar" id="topAvatar" aria-label="Open profile" onclick="document.getElementById('profile').classList.toggle('hidden')"></button>
+          <div class="profile-menu hidden" id="profile"></div>
+        </div>
+      </div>
+    </header>
+    <div class="content"><div id="view"></div></div>
+    <footer class="footer"><span>BINUS Multifunction Court</span><span>Demo mode: data is saved only in this browser · Not an official BINUS or BINUSMAYA service</span></footer>
+  </div>
+</div>
+<dialog id="dlg" aria-modal="true" aria-label="Booking dialog"></dialog>
+<div id="toast" class="toast" role="status"></div>
+<script src="script.js"></script>
+</body>
+</html>
